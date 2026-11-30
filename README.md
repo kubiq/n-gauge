@@ -1,3 +1,7 @@
+<!-- boardrepo-badge:v1 -->
+[![View on BoardRepo](https://boardrepo.com/badge/github.svg?v=2)](https://boardrepo.com/b/3d0998d2-cd16-43db-bce1-c105c766d3bf?ref=github-readme)
+<!-- /boardrepo-badge:v1 -->
+
 # N Gauge
 
 <img src="docs/photos/pod-on.jpg" alt="The pod on the dash, showing oil and coolant on a cold engine" width="100%">
