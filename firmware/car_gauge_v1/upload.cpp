@@ -47,6 +47,7 @@
 #define UP_TRIES             8
 #define UP_CHUNK          4096   // a card read, under the lock (internal: SD DMA)
 #define UP_PLAN_MAX    (48 * 1024)
+#define UP_LIST_TRIES        5   // waits of SD_LOCK_WEB_MS for a busy card
 #define UP_TASK_STACK     8192
 
 // ---- the settings, NVS namespace "upload" ----------------------------------
@@ -350,7 +351,8 @@ static bool isLog(const char *n) {
   return false;
 }
 
-// "name size" per line, into plan; its length, 0 if the card was not there.
+// "name size" per line, into plan; its length, 0 if the card was not there
+// or stayed busy - never part of a list, which would pass for a whole one.
 // Not a log the logger has open - the drive still being recorded (asked
 // 2026-11-15): uploaded part-way, it showed on the server and the phone as
 // a whole drive, 2.3 km of a 2 h one, and a part that failed later stayed
@@ -369,11 +371,17 @@ static size_t listCard(char *plan, size_t cap, uint16_t *count) {
   // at the same priority on the same core, and a lock given back and taken
   // again at once never let it in - ~230 files of openNextFile() starved it
   // past the watchdog (2026-11-07: "wdt: logger", the upload's resets).
+  int busy = 0;
   for (;;) {
     bool more = false;
     {
       LoggerSdLock lock(SD_LOCK_WEB_MS);
-      if (!lock) break;
+      if (!lock) {
+        if (++busy < UP_LIST_TRIES && !giveWay) continue;
+        n = 0;
+        break;
+      }
+      busy = 0;
       File e = root.openNextFile();
       if (e) {
         more = true;
@@ -1012,7 +1020,7 @@ static void uploadTask(void *arg) {
   // carries a timestamp the router checks.)
 
   planLen = listCard(plan, UP_PLAN_MAX, &onCard);
-  if (!planLen) { finish(r, t0, false, "card not readable"); goto out; }
+  if (!planLen) { finish(r, t0, false, giveWay ? UP_STOPPED : "card not readable"); goto out; }
 
   // Always through the tunnel (decided 2026-11-07): the hotspot is the
   // phone's mobile data - the garage has no WiFi. A first try straight at
