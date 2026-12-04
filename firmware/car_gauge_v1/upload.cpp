@@ -20,6 +20,7 @@
 #include "upload.h"
 #include "config.h"     // OTA_SD_PATH, OTA_SD_NEW: where a firmware from the server goes
 #include "logger.h"    // LoggerSdLock, logger_card_ok, logger_note_boot
+#include "log_tree.h"
 #include "monocypher.h" // crypto_x25519_public_key: the gauge's WireGuard key
 #include "monocypher-ed25519.h" // crypto_ed25519_check: a firmware's signature
 #include "ota.h"        // ota_sign_pub: who a firmware from the server must be signed by
@@ -360,13 +361,11 @@ static bool isLog(const char *n) {
 static size_t listCard(char *plan, size_t cap, uint16_t *count) {
   size_t n = 0;
   *count = 0;
-  File root;
+  LogWalk card;
   {
     LoggerSdLock lock(SD_LOCK_WEB_MS);
-    if (!lock || !logger_card_ok() || logger_card_shared()) return 0;
-    root = SD_MMC.open("/");
+    if (!lock || !logger_card_ok() || logger_card_shared() || !card.open()) return 0;
   }
-  if (!root) return 0;
   // A tick between entries, with the lock let go: the logger waits for it
   // at the same priority on the same core, and a lock given back and taken
   // again at once never let it in - ~230 files of openNextFile() starved it
@@ -382,22 +381,22 @@ static size_t listCard(char *plan, size_t cap, uint16_t *count) {
         break;
       }
       busy = 0;
-      File e = root.openNextFile();
-      if (e) {
+      if (const char *name = card.next()) {
         more = true;
         // logger_is_open: read under the lock, as it wants.
-        if (!e.isDirectory() && isLog(e.name()) && !logger_is_open(e.name()) && n + 120 < cap) {
-          n += snprintf(plan + n, cap - n, "%s %lu\n", e.name(), (unsigned long)e.size());
+        if (isLog(name) && !logger_is_open(name) && n + 120 < cap) {
+          const long size = card.size();
+          if (size < 0) { n = 0; break; }
+          n += snprintf(plan + n, cap - n, "%s %ld\n", name, size);
           (*count)++;
         }
-        e.close();
+      } else if (card.failed()) {
+        n = 0;
       }
     }
     if (!more) break;
     vTaskDelay(1);
   }
-  LoggerSdLock lock(SD_LOCK_WEB_MS);
-  root.close();
   return n;
 }
 
@@ -515,14 +514,13 @@ static int askPlan(const UpConfig &c, const char *plan, size_t len, String &todo
 // One file's missing bytes [from, size now). 0 on success, else a reason.
 static const char *putFile(const UpConfig &c, const char *name, uint32_t from, uint8_t *buf,
                            uint32_t *sent) {
-  char path[100];
-  snprintf(path, sizeof(path), "/%s", name);
+  char path[110];
   File f;
   uint32_t size = 0;
   {
     LoggerSdLock lock(SD_LOCK_WEB_MS);
     if (!lock || logger_card_shared()) return "card busy";
-    f = SD_MMC.open(path, FILE_READ);
+    if (logtree_find(name, path, sizeof(path))) f = SD_MMC.open(path, FILE_READ);
     if (f) size = f.size();
     if (f && from && !f.seek(from)) { f.close(); return "seek failed"; }
   }

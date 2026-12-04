@@ -5,6 +5,8 @@
 // ============================================================================
 #include "logger.h"
 #include "log_priv.h"
+#include "log_tree.h"
+#include "upload.h"     // upload_busy: no file moved under an upload's list
 #include "config.h"
 #include "calc.h"       // calc_gear
 #include "obd.h"
@@ -280,6 +282,32 @@ static void writeBusyNote() {
   appendLine(BOOT_LOG_PATH, BOOT_LOG_MAX_BYTES, line);
 }
 
+// Closed logs into their month folders, one at a time, parked after a drive.
+// Not on a wake before one: cranking can cut the power, and a rename cut off
+// leaves two entries for one file.
+static void sortLogs() {
+  static bool drove = false;
+  static uint32_t offMs = 0, lastMs = 0;
+  static uint16_t moved = 0;
+  const uint32_t now = millis();
+  const PsCar car = podstate_copy().car;
+  if (car == PS_CAR_RUNNING) drove = true;
+  if (car != PS_CAR_OFF) offMs = 0;
+  else if (!offMs) offMs = now ? now : 1;
+  if (!drove || !offMs || now - offMs < LOG_SORT_AFTER_MS || now - lastMs < LOG_SORT_EVERY_MS ||
+      upload_busy() || web_download_active()) return;
+  const LogMove m = logtree_move_one(logger_is_open);
+  lastMs = millis();
+  if (m == LOG_MOVE_DONE) { moved++; return; }
+  if (m != LOG_MOVE_DOUBLE) drove = false;   // all moved, or not again before the next drive
+  char line[80];
+  snprintf(line, sizeof(line), "logs: %u moved into month folders%s", moved,
+           m == LOG_MOVE_FAILED ? ", then a move failed" : m == LOG_MOVE_DOUBLE ? ", one was there already" : "");
+  Serial.printf("[..] %s\n", line);
+  if (m != LOG_MOVE_NONE || moved > LOG_SORT_NOTE_FROM) appendLine(BOOT_LOG_PATH, BOOT_LOG_MAX_BYTES, line);
+  moved = 0;
+}
+
 static void loggerTask() {
   if (logsink_take_failure()) {
     remountWanted = true;
@@ -312,6 +340,7 @@ static void loggerTask() {
     vbolog_task();           // per GNSS fix, like the GPX - not the CSV's rate
 
   if (!log_may_write()) return;
+  sortLogs();
   if (settings.logLevel < LOG_NORMAL) return;          // no drive CSV
   csvlog_task();
 }

@@ -774,6 +774,12 @@
 // well under the 40 ms between GNSS fixes the GPX and .vbo consume.
 #define LOGGER_PASS_MS        5
 #define LOG_FLUSH_INTERVAL_MS 2000   // data-loss window if power cuts
+// Closed logs go into month folders (sortLogs): this long after the car goes
+// off, one file each LOG_SORT_EVERY_MS so the card is free in between. More
+// than LOG_SORT_NOTE_FROM at once is the old card being sorted: in the boot log.
+#define LOG_SORT_AFTER_MS     10000
+#define LOG_SORT_EVERY_MS     50
+#define LOG_SORT_NOTE_FROM    20
 
 // Idle throttle. Sitting parked with the engine running writes thousands of
 // identical rows and, at 25 Hz, a pile of GPX points all on the same spot.

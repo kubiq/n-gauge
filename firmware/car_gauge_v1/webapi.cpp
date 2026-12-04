@@ -12,8 +12,7 @@
 #include "calc.h"           // calc_parse_range(), the form and multipart parsers
 #include "logcrypt.h"       // logcrypt_fingerprint(), for /api/settings
 #include "taskwdt.h"        // taskwdt_feed(): the server's task is not watched
-#include <sys/stat.h>       // stat(), for file sizes without opening them
-#include <dirent.h>         // readdir(): the card's names without a String each
+#include "log_tree.h"       // the card's files, wherever they are on it
 #include <WiFi.h>
 #include <esp_wifi.h>       // esp_wifi_set_vendor_ie: the beacon
 #include <lwip/netif.h>     // wifi_before_off: each WiFi interface's
@@ -741,20 +740,19 @@ static_assert(FILES_PER_PAGE <= FILES_JSON_PER_PAGE, "a CardPage holds either pa
 static int listCardPage(int page, int perPage, CardPage *out) {
   int nFiles = 0;
   for (int pass = 0; pass < 2; pass++) {
-    DIR *dir = opendir("/sdcard");
-    if (!dir) return -1;
+    LogWalk card;
+    card.open();
     int i = 0;
-    for (struct dirent *e = readdir(dir); e; e = readdir(dir)) {
-      if (e->d_type == DT_DIR) continue;
+    while (const char *name = card.next()) {
       // Pass 0 counts; pass 1 fills the table (as many as were counted).
       if (pass == 1 && i < nFiles) {
         char *slot = out->table + i * CARD_NAME_MAX;
-        if (strlen(e->d_name) < CARD_NAME_MAX) strcpy(slot, e->d_name);
+        if (strlen(name) < CARD_NAME_MAX) strcpy(slot, name);
         else slot[0] = '\0';
       }
       i++;
     }
-    closedir(dir);
+    if (card.failed()) return -1;
     if (pass == 0) {
       nFiles = i;
       if (nFiles == 0) return 0;
@@ -768,15 +766,6 @@ static int listCardPage(int page, int perPage, CardPage *out) {
   for (int i = page * perPage; i < nFiles && out->shown < perPage; i++)
     out->names[out->shown++] = out->table + i * CARD_NAME_MAX;
   return nFiles;
-}
-
-// stat() rather than open(): VFS open() runs the same stat() first and then
-// also allocates a FILE and an fd.
-static long cardFileSize(const char *name) {
-  char path[16 + CARD_NAME_MAX];
-  snprintf(path, sizeof(path), "/sdcard/%s", name);
-  struct stat st;
-  return stat(path, &st) == 0 ? (long)st.st_size : -1;
 }
 
 // The card for a phone request, once `lock` was tried: false, with the 503
@@ -841,7 +830,7 @@ static esp_err_t handleFiles(httpd_req_t *r) {
     // Card names go into HTML and a link: only ones safeName() admits, which
     // carry no markup and are the only ones /dl would serve anyway.
     if (!safeName(name)) continue;
-    const long size = cardFileSize(name);
+    const long size = logtree_size(name);
     char row[240];
     const int len = snprintf(row, sizeof(row),
              "<tr><td><a href='/dl?f=%s'>%s</a></td><td>%lu KB</td></tr>",
@@ -893,7 +882,7 @@ static esp_err_t handleFilesJson(httpd_req_t *r) {
   for (int k = 0; k < list.shown; k++) {
     const char *name = list.names[k];
     if (!safeName(name)) continue;
-    const long size = cardFileSize(name);
+    const long size = logtree_size(name);
     if (size < 0) continue;
     char row[112];
     // safeName() admits no character JSON needs escaped. "open": the logger
@@ -935,9 +924,9 @@ static esp_err_t handleDelete(httpd_req_t *r) {
     return replyText(r, 400, "not a drive log");
   if (logger_is_open(n))
     return replyText(r, 409, "That log is still being written - delete it after the drive.");
-  char path[CARD_NAME_MAX + 2];
-  snprintf(path, sizeof(path), "/%s", n);
-  if (!SD_MMC.exists(path)) return replyText(r, 410, "already gone");
+  char path[CARD_NAME_MAX + 10];
+  if (!logtree_find(n, path, sizeof(path))) return replyText(r, 410, "already gone");
+  if (logtree_doubled(n)) return replyText(r, 503, "That log is being moved - try again after the next drive.");
   if (!SD_MMC.remove(path)) return replyText(r, 500, "could not delete it");
   Serial.printf("[OK] deleted %s (app)\n", n);
   return replyText(r, 200, "deleted");
@@ -1013,13 +1002,12 @@ static esp_err_t handleDownload(httpd_req_t *r) {
   char n[CARD_NAME_MAX];
   strlcpy(n, arg("f"), sizeof(n));
   if (!safeName(n)) return replyText(r, 400, "bad name");
-  char path[CARD_NAME_MAX + 2];
-  snprintf(path, sizeof(path), "/%s", n);
+  char path[CARD_NAME_MAX + 10];
   File f;
   {
     LoggerSdLock lock(SD_LOCK_WEB_MS);
     if (!cardForRequest(r, lock)) return ESP_OK;
-    f = SD_MMC.open(path, FILE_READ);
+    if (logtree_find(n, path, sizeof(path))) f = SD_MMC.open(path, FILE_READ);
   }
   if (!f || f.isDirectory()) return replyText(r, 404, "not found");
 
