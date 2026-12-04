@@ -38,8 +38,9 @@ void logger_start();
 // a wait on the loop's core longer than the watchdog's 8 s reboots the pod.
 // So core 1 takes it with a limit, LoggerSdLock lock(ms), feeding the watchdog
 // while it waits, and checks it: if (!lock) the card is busy - a 503 for the
-// phone, or skip it. The plain LoggerSdLock() waits for good; only for where
-// the logger cannot be in a save (its own task; the card lent to the PC).
+// phone, or skip it. The plain LoggerSdLock() waits for good, for the logger's
+// own task and where it cannot be in a save (the card lent to the PC). It
+// feeds the watchdog for SD_LOCK_STUCK_MS, then lets it reboot the gauge.
 void logger_sd_lock();
 bool logger_sd_lock_for(uint32_t ms);
 void logger_sd_unlock();
@@ -57,6 +58,8 @@ struct LoggerSdLock {
 #define SD_LOCK_WEB_MS    3000
 // How long sleep waits to close the files before sleeping anyway.
 #define SD_LOCK_CLOSE_MS  6000
+// A card busy this long is taken for stuck, not slow.
+#define SD_LOCK_STUCK_MS  30000
 // Just "is a card mounted" - for telling the driver the card is missing. Not
 // "is a log open": with a card, no file exists until the car is on.
 bool logger_card_ok();

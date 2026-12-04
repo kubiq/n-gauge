@@ -95,6 +95,8 @@ static void sdTaken() {
 }
 void logger_sd_lock() {
   if (!sdLock) return;
+  // The short wait first: its "busy" line names the holder.
+  if (logger_sd_lock_for(SD_LOCK_WEB_MS) || logger_sd_lock_for(SD_LOCK_STUCK_MS)) return;
   xSemaphoreTakeRecursive(sdLock, portMAX_DELAY);
   sdTaken();
 }
