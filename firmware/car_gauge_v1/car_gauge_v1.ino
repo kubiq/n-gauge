@@ -502,9 +502,10 @@ static void gaugesTask(uint32_t now) {
     // And the car's link - "not connected to CAN bus" here, not as a rim
     // over every screen (2026-11-12).
     const PodState &ps = podstate();
-    ui_update_status_car((ps.faults & PS_FAULT_CAN) || obd.listenOnly ? 2 : ps.car == PS_CAR_OFF ? 0 : 1,
+    const bool canErrors = obd.stormMs && millis() - obd.stormMs < CAN_STORM_SHOWN_MS;
+    ui_update_status_car((ps.faults & PS_FAULT_CAN) || canErrors ? 2 : ps.car == PS_CAR_OFF ? 0 : 1,
                          (ps.faults & PS_FAULT_CAN) ? "not connected to CAN bus"
-                         : obd.listenOnly           ? "CAN errors - listening only"
+                         : canErrors                ? "CAN errors - retrying"
                          : ps.car == PS_CAR_RUNNING ? "car: engine running"
                          : ps.car == PS_CAR_ON      ? "car: talking"
                                                     : "car: silent");

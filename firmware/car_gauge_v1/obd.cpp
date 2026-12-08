@@ -117,8 +117,6 @@ void obd_init() {
   xTaskCreatePinnedToCore(obdTask, "obd", TASK_OBD_STACK, NULL, TASK_OBD_PRIO, NULL, TASK_CORE);
 }
 
-// The driver installed and started in `mode`: normal at boot, listen-only
-// for a spell after a bus-off storm (and normal again after it).
 static bool canInstall(twai_mode_t mode) {
   twai_general_config_t g = TWAI_GENERAL_CONFIG_DEFAULT(
       (gpio_num_t)CAN_TX_GPIO, (gpio_num_t)CAN_RX_GPIO, mode);
@@ -381,8 +379,8 @@ static void handleFrame(const twai_message_t &m) {
   }
 }
 
-// --- bus-off storms: listen-only, and what the boot log is told -------------
-// Frames received since boot, any ID: what a listen-only spell heard.
+// --- bus-off storms: what the boot log is told ------------------------------
+// Frames received since boot, any ID: whether the car was talking at all.
 static uint32_t framesRx = 0;
 
 // Lines for the boot log, written by obd_note_task() on loop(): the card is
@@ -390,11 +388,9 @@ static uint32_t framesRx = 0;
 static const int NOTE_SLOTS = 4;
 static char notes[NOTE_SLOTS][192];
 static volatile uint32_t noteHead = 0, noteTail = 0;
-static uint8_t notesThisBoot = 0;             // a bad morning: a line a spell
 
 static void note(const char *fmt, ...) {
-  if (noteHead - noteTail >= NOTE_SLOTS || notesThisBoot >= 20) return;
-  notesThisBoot++;
+  if (noteHead - noteTail >= NOTE_SLOTS) return;
   va_list ap;
   va_start(ap, fmt);
   vsnprintf(notes[noteHead % NOTE_SLOTS], sizeof(notes[0]), fmt, ap);
@@ -417,56 +413,41 @@ static bool stormed(uint32_t now) {
   return obd.busOffs >= CAN_STORM_BUSOFFS && now - oldest <= CAN_STORM_WINDOW_MS;
 }
 
-static uint32_t listenFromMs = 0, listenFramesFrom = 0, listenRxErrMax = 0;
+// A storm with the car talking - not a parked wake's, which a sleeping bus
+// always has - goes to the boot log once a wake with the controller's
+// counters, and again when it ends. Rs is driven low each time: a
+// transceiver left in standby hears the car and cannot send, as here.
+static uint32_t stormFramesAt = 0, stormEndBusOffs = 0, stormQuietFrom = 0;
+static bool stormNoted = false, stormEndNoted = false;
 
-// From bus-off (the driver may be uninstalled there) to listen-only. The
-// controller's counters go to the boot log first - they are reset by the
-// reinstall - to say next time what failed: our frames (tx errors, bus
-// errors on what we sent) or the bus itself.
-static void toListenOnly(uint32_t now) {
+static void onStorm(uint32_t now) {
+  obd.stormMs = now ? now : 1;
+  obd_transceiver_standby(false);
+  if (stormNoted || framesRx == 0) return;
+  stormNoted = true;
+  stormFramesAt = framesRx;
   twai_status_info_t st = {};
   twai_get_status_info(&st);
-  note("CAN: bus-off storm (%lu bus-offs since boot) -> listen-only %lu s | "
-       "tx err %lu, rx err %lu, bus errors %lu, tx failed %lu, arb lost %lu, "
-       "rx missed %lu, frames heard %lu",
-       (unsigned long)obd.busOffs, (unsigned long)(CAN_LISTEN_HOLD_MS / 1000),
+  note("CAN: bus-off storm %lu s after the wake (%lu bus-offs) | tx err %lu, rx err %lu, "
+       "bus errors %lu, arb lost %lu, rx missed %lu, frames heard %lu, Rs %d",
+       (unsigned long)(now / 1000), (unsigned long)obd.busOffs,
        (unsigned long)st.tx_error_counter, (unsigned long)st.rx_error_counter,
-       (unsigned long)st.bus_error_count, (unsigned long)st.tx_failed_count,
-       (unsigned long)st.arb_lost_count, (unsigned long)st.rx_missed_count,
-       (unsigned long)framesRx);
-  if (twai_driver_uninstall() != ESP_OK) {   // not in bus-off after all
-    twai_stop();
-    twai_driver_uninstall();
-  }
-  obd.listenOnly = true;
-  obd.listenSpells++;
-  obd.busOff = false;
-  reqInFlight = false;
-  listenFromMs = now ? now : 1;
-  listenFramesFrom = framesRx;
-  listenRxErrMax = 0;
-  if (!canInstall(TWAI_MODE_LISTEN_ONLY)) note("CAN: listen-only would not start");
+       (unsigned long)st.bus_error_count, (unsigned long)st.arb_lost_count,
+       (unsigned long)st.rx_missed_count, (unsigned long)framesRx,
+       gpio_get_level((gpio_num_t)CAN_RS_GPIO));
 }
 
-// While listening: the worst receive error level seen, and after
-// CAN_LISTEN_HOLD_MS back to normal - a line saying what the spell heard.
-// Frames heard with rx errors ~0 = the bus is fine and our own sending was
-// failing; rx errors climbing too = the bus, or our connection to it.
-static void listenOnlyTask(uint32_t now) {
-  twai_status_info_t st = {};
-  if (twai_get_status_info(&st) == ESP_OK && st.rx_error_counter > listenRxErrMax)
-    listenRxErrMax = st.rx_error_counter;
-  if (now - listenFromMs < CAN_LISTEN_HOLD_MS) return;
-  note("CAN: listen-only %lu s heard %lu frames, rx err max %lu, bus errors %lu, "
-       "rx missed %lu -> normal",
-       (unsigned long)((now - listenFromMs) / 1000),
-       (unsigned long)(framesRx - listenFramesFrom), (unsigned long)listenRxErrMax,
-       (unsigned long)st.bus_error_count, (unsigned long)st.rx_missed_count);
-  twai_stop();
-  twai_driver_uninstall();
-  obd.listenOnly = false;
-  reqDoneMs = now;
-  if (!canInstall(TWAI_MODE_NORMAL)) note("CAN: normal mode would not start");
+static void stormEndTask(uint32_t now) {
+  if (!stormNoted || stormEndNoted) return;
+  if (obd.busOffs != stormEndBusOffs) {
+    stormEndBusOffs = obd.busOffs;
+    stormQuietFrom = now;
+    return;
+  }
+  if (now - stormQuietFrom < CAN_STORM_QUIET_MS || framesRx - stormFramesAt < 20) return;
+  stormEndNoted = true;
+  note("CAN: bus-offs stopped %lu s after the wake, %lu in all",
+       (unsigned long)(stormQuietFrom / 1000), (unsigned long)obd.busOffs);
 }
 
 // Runs on its own task - see the note in obd.h.
@@ -508,12 +489,8 @@ static void obdPoll() {
     if (alerts & TWAI_ALERT_BUS_OFF) {
       obd.busOffs++;
       obd.busOff = true;
-      if (stormed(now)) {
-        needStart = false;
-        toListenOnly(now);
-      } else {
-        twai_initiate_recovery();     // takes 128 idle bus occurrences
-      }
+      if (stormed(now)) onStorm(now);
+      twai_initiate_recovery();       // takes 128 idle bus occurrences
     }
     // Recovery leaves the driver STOPPED; it must be started again.
     if (alerts & TWAI_ALERT_BUS_RECOVERED) needStart = true;
@@ -532,11 +509,7 @@ static void obdPoll() {
     }
   }
 
-  // Listening only: nothing is asked until the spell is over.
-  if (obd.listenOnly) {
-    listenOnlyTask(now);
-    return;
-  }
+  stormEndTask(now);
   // Nothing else is worth attempting while the controller is down.
   if (obd.busOff) return;
 
