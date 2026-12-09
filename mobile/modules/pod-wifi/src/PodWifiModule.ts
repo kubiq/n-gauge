@@ -14,6 +14,12 @@ declare class PodWifiModule extends NativeModule<PodWifiEvents> {
   setKnownBeacons(fps: string[]): void;
   /** The background check, with the words of its note; or off. */
   watchBeacon(on: boolean, title: string, text: string): void;
+  /** Battery use "unrestricted": background work not held to Android's standby buckets. */
+  batteryUnrestricted(): boolean;
+  /** Android's prompt to make it so. */
+  askBatteryUnrestricted(): void;
+  /** On mobile data rather than WiFi. */
+  onMobileData(): boolean;
 }
 
 export default requireNativeModule<PodWifiModule>('PodWifi');

@@ -77,8 +77,21 @@ export const app: Record<string, string> = {
   'Gauge connection': 'Připojení k budíku',
   'Disconnect after syncing': 'Po synchronizaci odpojit',
   'Sync with the home server in the background': 'Synchronizovat s domácím serverem na pozadí',
-  'With the app closed, every 4 hours by day - a short look, and what is new. Off, the phone syncs only while the app is open.':
-    'Se zavřenou aplikací každé 4 hodiny přes den - krátký dotaz a to, co je nové. Vypnuto: telefon synchronizuje jen s otevřenou aplikací.',
+  'With the app closed, by day - a short look, and what is new. Off, the phone syncs only while the app is open.':
+    'Se zavřenou aplikací, přes den - krátký dotaz a to, co je nové. Vypnuto: telefon synchronizuje jen s otevřenou aplikací.',
+  '{n} h': '{n} h',
+  'On mobile data too': 'I přes mobilní data',
+  'Let it run in the background': 'Povolit běh na pozadí',
+  'Android runs a seldom opened app’s background work about once a day. With its battery use unrestricted, it runs when asked - the look itself is a few seconds an hour.':
+    'Android pouští práci na pozadí u málo otevírané aplikace zhruba jednou denně. S neomezeným využitím baterie běží, kdy má - samotný dotaz zabere pár sekund za hodinu.',
+  'Not run in the background yet.': 'Na pozadí zatím neběželo.',
+  'Last background look {when}: 1 new file.|Last background look {when}: {n} new files.':
+    'Naposledy na pozadí {when}: 1 nový soubor.|Naposledy na pozadí {when}: {n} nové soubory.|Naposledy na pozadí {when}: {n} nových souborů.',
+  'Last background look {when}: nothing new.': 'Naposledy na pozadí {when}: nic nového.',
+  'Last background look {when}: the server was not reachable.': 'Naposledy na pozadí {when}: server nebyl dostupný.',
+  'Last background look {when}: skipped on mobile data.': 'Naposledy na pozadí {when}: vynecháno na mobilních datech.',
+  'Last background look {when}: it failed.': 'Naposledy na pozadí {when}: selhalo.',
+  'Last background look {when}.': 'Naposledy na pozadí {when}.',
   'Once the new logs are on the phone, it leaves the gauge’s WiFi and is back on the internet. Not while the gauge’s settings or the log key are open.':
     'Jakmile jsou nové záznamy v telefonu, odpojí se od WiFi budíku a je zase na internetu. Ne, dokud jsou otevřená nastavení budíku nebo klíč záznamů.',
   // The gauge's beacon (connection-card.tsx, beacon.ts)

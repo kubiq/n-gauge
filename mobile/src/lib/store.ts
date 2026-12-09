@@ -75,6 +75,53 @@ export function saveHomeBackground(on: boolean): void {
   } else homeBackgroundOffFile.write('1');
 }
 
+// How often the background pull looks, in minutes (Settings: 1, 2 or 4 h).
+const homeEveryFile = new File(Paths.document, 'home-every.txt');
+export const HOME_EVERY_CHOICES = [60, 120, 240] as const;
+
+export function loadHomeEvery(): number {
+  try {
+    const n = homeEveryFile.exists ? Number(homeEveryFile.textSync()) : 0;
+    return (HOME_EVERY_CHOICES as readonly number[]).includes(n) ? n : 60;
+  } catch {
+    return 60;
+  }
+}
+
+export function saveHomeEvery(min: number): void {
+  homeEveryFile.write(String(min));
+}
+
+// The background pull on mobile data too - on unless switched off.
+const homeWifiOnlyFile = new File(Paths.document, 'home-wifi-only.txt');
+
+export function loadHomeMobileData(): boolean {
+  return !homeWifiOnlyFile.exists;
+}
+
+export function saveHomeMobileData(on: boolean): void {
+  if (on) {
+    if (homeWifiOnlyFile.exists) homeWifiOnlyFile.delete();
+  } else homeWifiOnlyFile.write('1');
+}
+
+// The background pull's last run and what came of it, for Settings: whether
+// Android runs it at all.
+export type HomeTaskRun = { at: number; said: 'night' | 'open' | 'mobile' | 'unset' | 'away' | 'busy' | 'done' | 'failed'; files?: number };
+const homeTaskRunFile = new File(Paths.document, 'home-task-run.json');
+
+export function loadHomeTaskRun(): HomeTaskRun | null {
+  try {
+    return homeTaskRunFile.exists ? JSON.parse(homeTaskRunFile.textSync()) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveHomeTaskRun(r: HomeTaskRun): void {
+  homeTaskRunFile.write(JSON.stringify(r));
+}
+
 // The interval the background task was registered with: a new one (an app
 // update) registers it again - WorkManager keeps the old otherwise.
 const homeTaskEveryFile = new File(Paths.document, 'home-task-every.txt');

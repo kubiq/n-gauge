@@ -11,7 +11,10 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.net.wifi.WifiNetworkSpecifier
+import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.core.content.ContextCompat
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
@@ -192,6 +195,27 @@ class PodWifiModule : Module() {
 
     Function("watchBeacon") { on: Boolean, title: String, text: String ->
       PodBeacon.watch(ctx, on, title, text)
+    }
+
+    // The home server pull in the background (home-task.ts). Android runs a
+    // rarely opened app's background work about once a day (standby bucket
+    // "rare") - unless its battery use is "unrestricted".
+    Function("batteryUnrestricted") {
+      val pm = ctx.applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+      pm?.isIgnoringBatteryOptimizations(ctx.packageName) ?: false
+    }
+
+    Function("askBatteryUnrestricted") {
+      val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}"))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      ctx.startActivity(i)
+    }
+
+    // On mobile data, not WiFi - a VPN's network says what it runs over.
+    Function("onMobileData") {
+      val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+      caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+        !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
     }
 
     OnDestroy {
