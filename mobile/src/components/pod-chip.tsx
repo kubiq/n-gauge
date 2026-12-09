@@ -43,7 +43,9 @@ function status(pod: ReturnType<typeof usePod>, sync: ReturnType<typeof useSync>
 
 // `compact`: the ring alone, for a header whose title needs the room (a
 // drive's date); the words stay in the accessibility label.
-export function PodChip({ compact = false }: { compact?: boolean }) {
+// `statusOnly`: no tap, for Gauge settings - that screen holds the
+// connection itself, and a sync started there dropped it at its end.
+export function PodChip({ compact = false, statusOnly = false }: { compact?: boolean; statusOnly?: boolean }) {
   const pod = usePod();
   const C = useColors();
   const styles = useStyles();
@@ -69,8 +71,9 @@ export function PodChip({ compact = false }: { compact?: boolean }) {
   return (
     <Pressable
       onPress={onPress}
+      disabled={statusOnly}
       hitSlop={8}
-      accessibilityRole="button"
+      accessibilityRole={statusOnly ? 'text' : 'button'}
       accessibilityLabel={t('Gauge: {status}', { status: `${title}${detail ? `, ${detail}` : ''}` })}
       style={({ pressed }) => [styles.chip, pressed && { opacity: 0.6 }]}>
       <View style={styles.face}>
@@ -93,11 +96,19 @@ export function PodChip({ compact = false }: { compact?: boolean }) {
 }
 
 /** A header's right side: the gauge, then the ⋮ menu if there is one. */
-export function HeaderActions({ items = [], compact = false }: { items?: MenuItem[]; compact?: boolean }) {
+export function HeaderActions({
+  items = [],
+  compact = false,
+  statusOnly = false,
+}: {
+  items?: MenuItem[];
+  compact?: boolean;
+  statusOnly?: boolean;
+}) {
   const styles = useStyles();
   return (
     <View style={styles.actions}>
-      <PodChip compact={compact} />
+      <PodChip compact={compact} statusOnly={statusOnly} />
       <OverflowMenu items={items} />
     </View>
   );

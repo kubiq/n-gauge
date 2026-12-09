@@ -60,7 +60,7 @@ function Screens() {
       {/* The main screen carries the app's name; it lists the drives. */}
       <Stack.Screen name="index" options={{ title: 'N Gauge' }} />
       <Stack.Screen name="settings" options={{ title: t('Settings'), headerRight: () => <HeaderActions /> }} />
-      <Stack.Screen name="gauge-settings" options={{ title: t('Gauge settings'), headerRight: () => <HeaderActions /> }} />
+      <Stack.Screen name="gauge-settings" options={{ title: t('Gauge settings'), headerRight: () => <HeaderActions statusOnly /> }} />
       <Stack.Screen name="scan" options={{ presentation: 'modal', title: t('Scan the gauge’s QR') }} />
       <Stack.Screen name="trip/[key]" options={{ title: t('Drive') }} />
       <Stack.Screen name="fuel" options={{ title: t('Fuel') }} />
