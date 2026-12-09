@@ -199,6 +199,13 @@
 // What is asked, and how often, is the `schedule` table in obd.cpp.
 #define OBD_REQ_GAP_MS      5
 #define OBD_REQ_TIMEOUT_MS  150
+// Nobody answering (car asleep or its gateway not up yet): requests go out
+// once, never resent by the controller (single-shot), and after
+// OBD_UNANSWERED_MAX in a row only every OBD_PROBE_GAP_MS. A resent request
+// with no ACK is a non-stop stream of error frames on the car's bus - the
+// bus-off storms of 2026-12-05/06 - until the first answer.
+#define OBD_UNANSWERED_MAX  3
+#define OBD_PROBE_GAP_MS    500
 // After a bus-off recovery the driver must be started again; a start that
 // fails is retried this often, never given up (obd.cpp, "controller health").
 #define CAN_START_RETRY_MS  1000

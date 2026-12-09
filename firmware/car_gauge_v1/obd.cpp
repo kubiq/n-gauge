@@ -35,6 +35,7 @@ static const uint16_t tpmsPressureOffset[] = TPMS_PRESSURE_OFFSET;
 // reply (or OBD_REQ_TIMEOUT_MS without one) - see config.h.
 static bool     reqInFlight = false;
 static uint32_t reqSentMs = 0, reqDoneMs = 0;
+static uint8_t  unanswered = 0;
 
 void obd_transceiver_standby(bool on) {
 #if CAN_RS_CONTROL
@@ -141,17 +142,21 @@ static bool canInstall(twai_mode_t mode) {
 }
 
 // --- request senders --------------------------------------------------------
+static void sendRequest(twai_message_t &m) {
+  m.flags = TWAI_MSG_FLAG_SS;      // see OBD_UNANSWERED_MAX in config.h
+  twai_transmit(&m, pdMS_TO_TICKS(20));
+}
 static void sendMode01(uint8_t pid) {
   twai_message_t m = {};
   m.identifier = 0x7DF; m.data_length_code = 8;
   m.data[0] = 0x02; m.data[1] = 0x01; m.data[2] = pid;
-  twai_transmit(&m, pdMS_TO_TICKS(20));
+  sendRequest(m);
 }
 static void sendMode22(uint16_t reqId, uint16_t did) {
   twai_message_t m = {};
   m.identifier = reqId; m.data_length_code = 8;
   m.data[0] = 0x03; m.data[1] = 0x22; m.data[2] = did >> 8; m.data[3] = did & 0xFF;
-  twai_transmit(&m, pdMS_TO_TICKS(20));
+  sendRequest(m);
 }
 
 // Several Mode 01 PIDs in one request to the engine ECU (at most 6).
@@ -160,7 +165,7 @@ static void sendMode01Multi(const uint8_t *pids, uint8_t n) {
   m.identifier = 0x7E0; m.data_length_code = 8;
   m.data[0] = 1 + n; m.data[1] = 0x01;
   memcpy(&m.data[2], pids, n);
-  twai_transmit(&m, pdMS_TO_TICKS(20));
+  sendRequest(m);
 }
 
 // --- the request schedule ---------------------------------------------------
@@ -298,6 +303,7 @@ static void handleUds(const uint8_t *p, uint16_t len) {
       !(sid == 0x7F && len >= 3 && p[2] == 0x78)) {
     reqInFlight = false;
     reqDoneMs = millis();
+    unanswered = 0;
   }
 
   if (sid == 0x41 && len >= 3) {
@@ -521,8 +527,10 @@ static void obdPoll() {
   if (reqInFlight && now - reqSentMs >= OBD_REQ_TIMEOUT_MS) {
     reqInFlight = false;
     reqDoneMs = now;
+    if (unanswered < OBD_UNANSWERED_MAX) unanswered++;
   }
-  if (!reqInFlight && !iso.active && now - reqDoneMs >= OBD_REQ_GAP_MS) {
+  const uint32_t gap = unanswered >= OBD_UNANSWERED_MAX ? OBD_PROBE_GAP_MS : OBD_REQ_GAP_MS;
+  if (!reqInFlight && !iso.active && now - reqDoneMs >= gap) {
     reqInFlight = true;
     reqSentMs = now;
     sendNextRequest(carOn);                  // what goes out: see `schedule`
