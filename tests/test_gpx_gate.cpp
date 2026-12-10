@@ -152,8 +152,95 @@ static void recent_says_whether_the_trip_continues() {
   CHECK(!s.recent);
 }
 
+static const CalcCruiseLimits CRUISE = {
+  GPX_CRUISE_MIN_KMH, GPX_CRUISE_YAW_DPS, GPX_CRUISE_ACCEL_MS2,
+  GPX_CRUISE_AFTER_MS, GPX_CRUISE_WINDOW_MS, GPX_CRUISE_WINDOW_MS,
+};
+
+// Fixes every 40 ms from t0 to t1 at a speed and a course that may change;
+// true if the last one was cruising.
+template <typename Kmh, typename Course>
+static bool drive(CalcCruise &c, uint32_t t0, uint32_t t1, Kmh kmh, Course course) {
+  bool on = false;
+  for (uint32_t t = t0; t <= t1; t += GPS_NAV_RATE_MS) on = calc_gpx_cruise(&c, &CRUISE, t, kmh(t), course(t));
+  return on;
+}
+
+static void a_straight_motorway_cruises_after_a_while() {
+  CalcCruise c;
+  auto kmh = [](uint32_t) { return 130.0f; };
+  auto north = [](uint32_t) { return 0.0f; };
+  CHECK(!drive(c, 1000, 1000 + GPX_CRUISE_AFTER_MS - 100, kmh, north));
+  CHECK(drive(c, 1000 + GPX_CRUISE_AFTER_MS, 60000, kmh, north));
+}
+
+static void course_noise_is_not_a_turn() {
+  CalcCruise c;
+  CHECK(drive(c, 1000, 30000, [](uint32_t) { return 120.0f; },
+              [](uint32_t t) { return (t / 40) % 2 ? 0.6f : -0.6f; }));
+}
+
+static void north_across_360_is_straight() {
+  CalcCruise c;
+  CHECK(drive(c, 1000, 30000, [](uint32_t) { return 120.0f; },
+              [](uint32_t t) { return (t / 40) % 2 ? 359.5f : 0.5f; }));
+}
+
+static void a_bend_ends_it_at_once() {
+  CalcCruise c;
+  CHECK(drive(c, 1000, 30000, [](uint32_t) { return 130.0f; }, [](uint32_t) { return 0.0f; }));
+  // 10 deg/s from 30 s: past 3 deg within ~0.3 s.
+  auto bend = [](uint32_t t) { return (t - 30000) / 100.0f; };
+  CHECK(!drive(c, 30040, 30400, [](uint32_t) { return 130.0f; }, bend));
+}
+
+static void braking_ends_it_at_once() {
+  CalcCruise c;
+  CHECK(drive(c, 1000, 30000, [](uint32_t) { return 130.0f; }, [](uint32_t) { return 0.0f; }));
+  // 0.8 g: 28 km/h a second.
+  CHECK(!drive(c, 30040, 30400, [](uint32_t t) { return 130.0f - (t - 30000) * 0.028f; },
+               [](uint32_t) { return 0.0f; }));
+}
+
+static void slow_never_cruises() {
+  CalcCruise c;
+  CHECK(!drive(c, 1000, 60000, [](uint32_t) { return GPX_CRUISE_MIN_KMH - 1; },
+               [](uint32_t) { return 0.0f; }));
+}
+
+static void a_gap_in_the_fixes_starts_over() {
+  CalcCruise c;
+  auto kmh = [](uint32_t) { return 130.0f; };
+  auto north = [](uint32_t) { return 0.0f; };
+  CHECK(drive(c, 1000, 30000, kmh, north));
+  CHECK(!calc_gpx_cruise(&c, &CRUISE, 30000 + GPX_CRUISE_WINDOW_MS + 40, 130.0f, 0.0f));
+}
+
+static void cruising_points_come_at_the_cruise_rate() {
+  CalcGpxLimits lim = LIM;
+  lim.pointMs = GPX_CRUISE_POINT_MS;
+  CalcGpxGate g;
+  CalcGpxStep s;
+  int accepted = 0;
+  for (uint32_t t = 1000; t < 11000; t += GPS_NAV_RATE_MS) {
+    int32_t lat, lon;
+    at(130.0f, t, &lat, &lon);
+    if (calc_gpx_gate(&g, &lim, t, false, 12, 0.8f, lat, lon, 130.0f, &s)) accepted++;
+  }
+  CHECK_EQ(accepted, 10000 / GPX_CRUISE_POINT_MS);
+  CHECK_EQ(g.rejectRun, 0);
+}
+
 int main() {
   printf("test_gpx_gate\n");
+  TEST(a_straight_motorway_cruises_after_a_while);
+  TEST(course_noise_is_not_a_turn);
+  TEST(north_across_360_is_straight);
+  TEST(a_bend_ends_it_at_once);
+  TEST(braking_ends_it_at_once);
+  TEST(slow_never_cruises);
+  TEST(a_gap_in_the_fixes_starts_over);
+  TEST(cruising_points_come_at_the_cruise_rate);
   TEST(loop_rate_calls_do_not_inflate_the_jump_check);
   TEST(parked_points_are_thinned);
   TEST(a_fix_without_satellites_is_refused_once_sats_were_seen);

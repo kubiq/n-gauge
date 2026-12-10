@@ -860,6 +860,46 @@ static inline bool calc_gpx_gate(CalcGpxGate *g, const CalcGpxLimits *lim, uint3
   return true;
 }
 
+// ---- cruising: the GPX at a slower rate ------------------------------------------
+// Fast and straight at an even speed for afterMs: a motorway, where 25 Hz
+// adds ~20 MB an hour and nothing a 5 Hz track would not show. Judged against
+// an anchor fix up to windowMs back, not fix to fix - the course's noise over
+// 40 ms would read as a turn. Anything else ends it at once.
+struct CalcCruiseLimits {
+  float    minKmh;
+  float    maxYawDps;       // course change, degrees per second
+  float    maxAccelMs2;     // speed change, m/s^2
+  uint32_t afterMs;         // straight this long first
+  uint32_t windowMs;
+  uint32_t maxGapMs;        // a longer gap between fixes starts over
+};
+
+struct CalcCruise {
+  uint32_t lastMs = 0, anchorMs = 0, straightSinceMs = 0;
+  float    anchorCourse = 0, anchorKmh = 0;
+};
+
+static inline bool calc_gpx_cruise(CalcCruise *c, const CalcCruiseLimits *lim, uint32_t nowMs,
+                                   float kmh, float courseDeg) {
+  const bool gap = c->lastMs == 0 || nowMs - c->lastMs > lim->maxGapMs;
+  c->lastMs = nowMs;
+  float turn = courseDeg - c->anchorCourse;
+  while (turn > 180.0f) turn -= 360.0f;
+  while (turn < -180.0f) turn += 360.0f;
+  if (turn < 0) turn = -turn;
+  const float dv = (kmh > c->anchorKmh ? kmh - c->anchorKmh : c->anchorKmh - kmh) / 3.6f;
+  const float w = lim->windowMs / 1000.0f;
+  const bool bent = gap || kmh < lim->minKmh || turn > lim->maxYawDps * w ||
+                    dv > lim->maxAccelMs2 * w;
+  if (bent || nowMs - c->anchorMs >= lim->windowMs) {
+    c->anchorMs = nowMs;
+    c->anchorCourse = courseDeg;
+    c->anchorKmh = kmh;
+  }
+  if (bent) c->straightSinceMs = nowMs;
+  return nowMs - c->straightSinceMs >= lim->afterMs;
+}
+
 // ---- bringing the clock to GNSS time --------------------------------------------
 // Step the clock (settimeofday), slew it (adjtime - it never runs backwards),
 // or leave it. A step backwards is what made GPX times go back - consecutive

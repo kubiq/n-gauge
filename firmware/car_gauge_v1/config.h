@@ -822,6 +822,14 @@
 // driven - fine on a multi-GB card. Raise this if you would rather have
 // smaller files for daily driving.
 #define GPX_POINT_MS          GPS_NAV_RATE_MS
+// Cruising (calc_gpx_cruise): 5 Hz. At 130 km/h a point is 7 m apart; on a
+// motorway bend that is millimetres off the arc. Never in a lap session.
+#define GPX_CRUISE_POINT_MS   200
+#define GPX_CRUISE_MIN_KMH    90.0f
+#define GPX_CRUISE_YAW_DPS    3.0f
+#define GPX_CRUISE_ACCEL_MS2  1.5f
+#define GPX_CRUISE_AFTER_MS   3000
+#define GPX_CRUISE_WINDOW_MS  1000
 // Flushing on every point would mean 25 SD flushes a second, which stalls the
 // logger badly. Flush on this cadence instead: between flushes the copy on the
 // card can be behind, but each flush leaves it valid and complete.

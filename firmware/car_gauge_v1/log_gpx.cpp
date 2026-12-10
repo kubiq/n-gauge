@@ -7,6 +7,7 @@
 #include "config.h"
 #include "calc.h"       // GPS plausibility checks, shared with tests/
 #include "gps.h"
+#include "laps.h"       // a lap session keeps the full rate
 #include "podstate.h"   // points while the car talks, or moves
 #include "rtc.h"        // clock_valid(): asks the clock, not one of its sources
 #include "settings.h"   // tripGapMin: the trip-reset gap is user-editable
@@ -237,9 +238,18 @@ static void gpxPoint(const GpsSample &s, uint32_t now) {
   // point has nothing to do with whether it can be stored, and a gate that
   // only advanced on a written point never engaged its rate limiter without
   // a card, which broke the jump check (see calc.h).
+  static CalcCruise cruise;
+  static const CalcCruiseLimits cruiseLim = {
+    GPX_CRUISE_MIN_KMH, GPX_CRUISE_YAW_DPS, GPX_CRUISE_ACCEL_MS2,
+    GPX_CRUISE_AFTER_MS, GPX_CRUISE_WINDOW_MS, GPX_CRUISE_WINDOW_MS,
+  };
+  LapInfo li;
+  laps_info(&li);
+  const bool cruising = calc_gpx_cruise(&cruise, &cruiseLim, fixClock, s.speedKmh, s.courseDeg) &&
+                        li.state == LAP_IDLE;
   static CalcGpxGate gate;
   const CalcGpxLimits lim = {
-    GPX_POINT_MS, GPX_IDLE_POINT_MS, GPS_MIN_SATS_LOG, GPS_MAX_HDOP_LOG,
+    cruising ? (uint32_t)GPX_CRUISE_POINT_MS : (uint32_t)GPX_POINT_MS, GPX_IDLE_POINT_MS, GPS_MIN_SATS_LOG, GPS_MAX_HDOP_LOG,
     GPX_SEGMENT_GAP_MS, GPX_MAX_JUMP_KMH, GPX_MAX_REJECT_RUN,
     // One definition of "stationary" in the firmware, not two.
     LOG_IDLE_SPEED_KMH,
