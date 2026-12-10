@@ -47,6 +47,11 @@
 #define UP_RETRY_MS      60000
 #define UP_TRIES             8
 #define UP_CHUNK          4096   // a card read, under the lock (internal: SD DMA)
+// A file goes in PUTs of at most this, each kept by the server once whole.
+// In one, a cut-off threw it all away: the 48 MB GPX of a 4 h drive
+// (2026-12-06) failed 9 sessions in a row from byte 0, and the firmware
+// check after it never ran.
+#define UP_PIECE          (4UL * 1024 * 1024)
 #define UP_PLAN_MAX    (48 * 1024)
 #define UP_LIST_TRIES        5   // waits of SD_LOCK_WEB_MS for a busy card
 #define UP_TASK_STACK     8192
@@ -526,22 +531,25 @@ static const char *putFile(const UpConfig &c, const char *name, uint32_t from, u
   }
   if (!f) return "file gone";
   const char *err = nullptr;
-  if (size > from) {
+  while (!err && size > from) {
+    const uint32_t n = size - from < UP_PIECE ? size - from : UP_PIECE;
     char path[140];
     snprintf(path, sizeof(path), "/f/%s?offset=%lu", name, (unsigned long)from);
     NetworkClient tcp;
     HTTPClient http;
     http.setConnectTimeout(UP_HTTP_MS);
     http.setTimeout(UP_HTTP_MS);
-    CardStream s(f, size - from, buf);
+    CardStream s(f, n, buf);
     int code = -1;
     if (openRequest(http, tcp, path)) {
       authorise(http, c);
       http.addHeader("Content-Type", "application/octet-stream");
-      code = http.sendRequest("PUT", &s, size - from);
+      code = http.sendRequest("PUT", &s, n);
     }
-    if (code == 200 && !s.failed()) *sent += size - from;
-    else err = code == 409 ? "server holds another size" : s.failed() ? "card read failed" : "PUT failed";
+    if (code == 200 && !s.failed()) {
+      *sent += n;
+      from += n;
+    } else err = code == 409 ? "server holds another size" : s.failed() ? "card read failed" : "PUT failed";
     http.end();
   }
   LoggerSdLock lock(SD_LOCK_WEB_MS);
@@ -614,12 +622,12 @@ static void workerTask(void *) {
     uint32_t sent = 0;
     const char *err = putFile(*work.c, name, offset, buf, &sent);
     xSemaphoreTake(work.lock, portMAX_DELAY);
+    work.bytes += sent;
     if (err) {
       if (!work.err[0]) snprintf(work.err, sizeof(work.err), "%s: %s", name, err);
       work.stop = true;
     } else {
       work.files++;
-      work.bytes += sent;
     }
     xSemaphoreGive(work.lock);
   }
