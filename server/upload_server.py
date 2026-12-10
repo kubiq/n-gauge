@@ -382,10 +382,13 @@ class Handler(BaseHTTPRequestHandler):
         have = os.path.getsize(path) if os.path.exists(path) else 0
         if offset != 0 and offset != have:
             return self._reply(409, f"{have}\n")
-        # Into a side file, renamed over the real one once all arrived, so
-        # a cut-off upload never leaves a half-appended log: the next plan
-        # still sees the old size and asks for the same bytes again.
+        # Into a side file, renamed over the real one. Cut off, what came is
+        # kept: a log only grows, so it is the file's start, and the next
+        # plan asks from there. Thrown away (until 2026-12-10), a 48 MB GPX
+        # never fitted one session of the phone's signal, and was sent from
+        # byte 0 nine times.
         part = path + ".part"
+        cut = None
         try:
             with open(part, "wb") as out:
                 if offset:
@@ -394,23 +397,31 @@ class Handler(BaseHTTPRequestHandler):
                             out.write(chunk)
                 left = n
                 while left:
-                    chunk = self.rfile.read(min(CHUNK, left))
+                    try:
+                        chunk = self.rfile.read(min(CHUNK, left))
+                    except OSError as e:
+                        chunk, cut = b"", e
                     if not chunk:
-                        raise ConnectionError("cut off")
+                        cut = cut or ConnectionError("cut off")
+                        break
                     out.write(chunk)
                     left -= len(chunk)
                 out.flush()
                 os.fsync(out.fileno())
-            os.replace(part, path)
-        except ConnectionError as e:       # the gauge went: nobody to answer
-            os.remove(part)
-            self.log_message("PUT %s failed: %s", name, e)
-            return None
+            if cut and n - left == 0:
+                os.remove(part)
+            else:
+                os.replace(part, path)
         except OSError as e:
             if os.path.exists(part):
                 os.remove(part)
             self.log_message("PUT %s failed: %s", name, e)
             return self._reply(500, "write failed\n")
+        if cut:                            # the gauge went: nobody to answer
+            self.log_message("PUT %s cut off at %d: %s", name, offset + n - left, cut)
+            if n - left and self.decryptor:
+                self.decryptor.want(name)
+            return None
         self.log_message("PUT %s +%d -> %d", name, n, offset + n)
         self._reply(200, f"{offset + n}\n")
         if self.decryptor:

@@ -3,6 +3,7 @@
 import http.client
 import json
 import os
+import socket
 import tempfile
 import threading
 import time
@@ -133,6 +134,36 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.req("PUT", "/f/d.csv?offset=3", b"def"), (200, "6\n"))
         self.assertEqual(self.held("d.csv"), b"abcdef")
         self.assertEqual(self.req("POST", "/plan", b"d.csv 6\n"), (200, ""))
+
+    def cut_put(self, path, sent, length):
+        s = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+        s.sendall(f"PUT {path} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer tok\r\n"
+                  f"Content-Length: {length}\r\n\r\n".encode() + sent)
+        s.close()
+
+    def wait_held(self, name, want):
+        for _ in range(100):
+            p = os.path.join(self.dir.name, name)
+            if os.path.exists(p) and os.path.getsize(p) == want:
+                return
+            time.sleep(0.02)
+        self.fail(f"{name} never held {want} bytes")
+
+    def test_cut_off_upload_keeps_what_came(self):
+        self.req("PUT", "/f/d.csv?offset=0", b"abc")
+        self.cut_put("/f/d.csv?offset=3", b"de", 10)
+        self.wait_held("d.csv", 5)
+        self.assertEqual(self.req("POST", "/plan", b"d.csv 13\n"), (200, "d.csv 5\n"))
+        self.assertEqual(self.req("PUT", "/f/d.csv?offset=5", b"fghijklm"), (200, "13\n"))
+        self.assertEqual(self.held("d.csv"), b"abcdefghijklm")
+        self.assertFalse(os.path.exists(os.path.join(self.dir.name, "d.csv.part")))
+
+    def test_cut_off_before_any_byte_changes_nothing(self):
+        self.req("PUT", "/f/d.csv?offset=0", b"abc")
+        self.cut_put("/f/d.csv?offset=3", b"", 10)
+        time.sleep(0.2)
+        self.assertEqual(self.held("d.csv"), b"abc")
+        self.assertFalse(os.path.exists(os.path.join(self.dir.name, "d.csv.part")))
 
     def test_wrong_offset_says_what_is_held(self):
         self.req("PUT", "/f/d.csv?offset=0", b"abc")
