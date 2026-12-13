@@ -438,7 +438,7 @@ void gps_init() {
 //
 // duration = 0 means "indefinitely", which is what we want - the ESP decides
 // when to wake, and a duration would just be a second timer to keep in step
-// with SLEEP_SAFETY_SEC. flags bit 1 = backup. wakeupSources bit 3 = UARTRX,
+// with its wakes. flags bit 1 = backup. wakeupSources bit 3 = UARTRX,
 // so the wake burst in gps_init() is what brings it back.
 //
 // There is deliberately no ACK check on the PMREQ itself: it is not

@@ -12,9 +12,6 @@
 // paid for a FULL COLD BOOT each time - panel, LVGL, touch, IMU, SD
 // mount, CAN install, GPS UART - which at a 2 s poll is roughly a 50 % duty
 // cycle. That is not sleeping, and it also flashed the screen every 2 s.
-//
-// A long timer wake runs alongside as a safety net, so a mistake in the edge
-// configuration cannot leave the board asleep forever with the car running.
 // ============================================================================
 #include "power.h"
 #include "config.h"
@@ -312,16 +309,13 @@ static void goToSleep() {
     esp_sleep_enable_ext0_wakeup((gpio_num_t)MOTION_WAKE_GPIO, level ? 0 : 1);
   }
 
-  // The timer follows the CAN pin, not the mask.
-  //
-  // With CAN armed the timer is only a safety net, so it can be long. With CAN
-  // dropped - chattering, or the line not idling high - it is the only thing
-  // that will ever re-check the bus, so it has to be the short backoff even
-  // though the button is still armed. Keying this off `useEdge` would have
-  // left a chattering board asleep for SLEEP_SAFETY_SEC between bus checks,
-  // now that the button alone keeps useEdge true.
-  esp_sleep_enable_timer_wakeup(
-      (uint64_t)(canArmed ? SLEEP_SAFETY_SEC : SLEEP_BACKOFF_SEC) * 1000000ULL);
+  // A timer only with CAN dropped (the line not idling high, or the empty-wake
+  // guard tripped - neither seen parked in the car): then it is the only thing
+  // that re-checks the bus, button armed or not.
+  // With CAN armed there is none. An hourly safety timer woke 1116 times
+  // (2026-10-03..12-13) and never once found the car on; it only sent
+  // requests into the sleeping bus.
+  if (!canArmed) esp_sleep_enable_timer_wakeup((uint64_t)SLEEP_BACKOFF_SEC * 1000000ULL);
 
   sleptAtUs = esp_rtc_get_time_us();   // read back by the next boot
   esp_deep_sleep_start();  // never returns; boots fresh into setup()
@@ -449,7 +443,7 @@ void power_task() {
                             wakeByMotion ? MOTION_WAKE_SAMPLE_MS : WAKE_SAMPLE_MS)) {
       // Only a CAN-caused wake that found nothing counts as chatter. This
       // used to count EVERY empty wake - including the hourly safety-timer
-      // wakes, which are supposed to find nothing while parked - so after
+      // wakes (since removed), which found nothing while parked - so after
       // ~6 h parked the pod "detected chatter", disarmed CAN wake and fell
       // back to the 5-minute timer: then a car start took up to 5 min to
       // wake it (2026-10-07 sleeplog: 188 timer wakes, 4 CAN wakes - all

@@ -138,5 +138,5 @@ flowchart TD
   wake -->|"CAN line: the car"| awake
   wake -->|"the button"| awake
   wake -->|"motion: the door opening<br/>off after many empty wakes"| awake
-  wake -->|"timer: hourly, or when the<br/>CAN line is stuck"| awake
+  wake -->|"timer: only when CAN wake<br/>is off (line stuck low)"| awake
 ```

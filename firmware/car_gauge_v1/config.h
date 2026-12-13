@@ -312,8 +312,8 @@
 // setting (settings.motionWakeMg, 0 = off). After a motion wake the bus is
 // waited for MOTION_WAKE_SAMPLE_MS, not WAKE_SAMPLE_MS, since it comes ~20 s
 // after the start. MOTION_FRUITLESS_MAX motion wakes in a row with no car
-// (wind, passers-by) stop motion being armed until a timer wake or a drive -
-// the same self-healing backoff as the CAN chatter guard.
+// (wind, passers-by) stop motion being armed until a drive or the button -
+// the CAN wake still catches the drive, ~20 s after the start.
 #define MOTION_WAKE_GPIO         21
 #define MOTION_WAKE_MG_DEFAULT   80
 #define MOTION_WAKE_SAMPLE_MS    60000
@@ -609,10 +609,6 @@
 // one fix at 13 km/h, the position 200 m off and gliding back for minutes,
 // its speed otherwise ~0).
 #define GPS_MOVING_HOLD_MS    3000
-// Safety net only: if the CAN-RX edge wake were misconfigured, this is the
-// longest the board could stay asleep with the engine running. Long enough to
-// be cheap (one boot an hour), short enough that the failure is survivable.
-#define SLEEP_SAFETY_SEC   3600
 // Used when edge wake is not usable: the line is stuck dominant, the CAN
 // driver failed, or the bus keeps waking us for nothing.
 #define SLEEP_BACKOFF_SEC  300
@@ -621,15 +617,13 @@
 // chatter long after key-off - untested on this car, so it may need tuning.
 #define CAN_WAKE_FRUITLESS_MAX 5
 
-// Bench aid: 1 = ignore the USB-host sleep inhibit and use very short sleep
-// timers, so the parked wake/sleep cycle can be watched on a desk and still
-// recovers by itself. Leave at 0; it makes reflashing a race, because the
-// serial port only exists during the brief awake window.
+// Bench aid: 1 = ignore the USB-host sleep inhibit and use a very short
+// backoff timer, so the parked wake/sleep cycle can be watched on a desk; with
+// CAN armed only the button wakes it. Leave at 0; it makes reflashing a race,
+// because the serial port only exists during the brief awake window.
 #define SLEEP_BENCH_TEST 0
 #if SLEEP_BENCH_TEST
-#undef SLEEP_SAFETY_SEC
 #undef SLEEP_BACKOFF_SEC
-#define SLEEP_SAFETY_SEC   10
 #define SLEEP_BACKOFF_SEC  15
 #endif
 
@@ -646,12 +640,10 @@
 #if SLEEP_MEASURE_MODE
 #undef COLD_BOOT_AWAKE_MS
 #undef BUS_IDLE_SLEEP_MS
-#undef SLEEP_SAFETY_SEC
 #undef SLEEP_BACKOFF_SEC
 #define COLD_BOOT_AWAKE_MS 20000    // sleeps 20 s after power-up, no CAN bus
 #define BUS_IDLE_SLEEP_MS  20000
-#define SLEEP_SAFETY_SEC   1800     // stays asleep for the reading
-#define SLEEP_BACKOFF_SEC  1800
+#define SLEEP_BACKOFF_SEC  1800     // stays asleep for the reading
 #endif
 
 // 1 = never deep-sleep, at all, ever. Mostly unnecessary now: power.cpp

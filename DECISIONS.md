@@ -176,7 +176,7 @@ in the middle of bench work with the cable still in. Latching removes the whole
 class of surprise, and is safe because in the car there is no host at all: the
 pod is fed on VBUS with no data lines.
 
-**Wake on a CAN edge (`ext1`, ANY_LOW) plus a safety timer.**
+**Wake on a CAN edge (`ext1`, ANY_LOW), no safety timer.**
 Both wake pins idle high — the bus is recessive, the button pulls up — so both
 go in one mask under one trigger. Only a pin that reads high *now* is armed: a
 pin already low would fire the instant we slept and spin the board.
@@ -190,11 +190,15 @@ blinking, sleeping, ignoring the button. The button cannot chatter on its own;
 it goes low because a person pressed it.
 
 **The sleep timer follows the CAN pin, not the mask.**
-With CAN armed the timer is only a safety net and can be long. With CAN dropped
-it is the only thing that will ever re-check the bus, so it must be the short
-backoff — and keying it off "any pin armed" would leave a chattering board
-asleep for an hour between bus checks, now that the button alone keeps the mask
-non-empty.
+With CAN armed there is no timer. With CAN dropped it is the only thing that
+will ever re-check the bus, so it is the short backoff — keyed off the CAN pin,
+not "any pin armed", which the button alone keeps true.
+
+An hourly safety timer, against a misconfigured edge wake, ran until
+2026-12-13: 1116 wakes from 2026-10-03 and not one found the car on — every
+drive woke on CAN or motion. Each one sent requests into the sleeping bus for
+~2.6 s, and on some nights they ended in bus-offs, which looked like a car
+fault in the boot log. Removed.
 
 **The GNSS is parked with `UBX-RXM-PMREQ` before sleep, by the GNSS task.**
 It was 17.2 mA of a 24 mA parked draw, the largest single item. `gps_park()`
