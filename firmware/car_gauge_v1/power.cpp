@@ -399,6 +399,13 @@ void power_boot_check() {
   // A motion wake (door, someone getting in) comes well BEFORE the bus:
   // power_task() waits MOTION_WAKE_SAMPLE_MS for it instead of WAKE_SAMPLE_MS.
   wakeByMotion = esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0;
+  // Empty wakes count only close together. The hourly timer wake used to
+  // reset them; with it gone they added up over the whole parked time, and
+  // seven gusts in a week turned motion wake off until the next drive.
+  if (lastSleepSec >= FRUITLESS_FORGET_SEC) {
+    fruitlessWakes = 0;
+    motionFruitless = 0;
+  }
   if (wakeByMotion) Serial.printf("[..] woken by motion after %lu s asleep - waiting for the bus\n",
                                   (unsigned long)lastSleepSec);
 #endif

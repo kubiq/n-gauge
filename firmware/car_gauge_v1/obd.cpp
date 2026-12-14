@@ -37,7 +37,12 @@ static bool     reqInFlight = false;
 static uint32_t reqSentMs = 0, reqDoneMs = 0;
 static uint8_t  unanswered = 0;
 
+// Parked for sleep: the CAN task still runs through the teardown, and a
+// storm then must not drive Rs low again under the hold just set.
+static volatile bool rsParked = false;
+
 void obd_transceiver_standby(bool on) {
+  rsParked = on;
 #if CAN_RS_CONTROL
   const gpio_num_t rs = (gpio_num_t)CAN_RS_GPIO;
 
@@ -419,28 +424,31 @@ static bool stormed(uint32_t now) {
   return obd.busOffs >= CAN_STORM_BUSOFFS && now - oldest <= CAN_STORM_WINDOW_MS;
 }
 
-// A storm with the car talking - not a parked wake's, which a sleeping bus
-// always has - goes to the boot log once a wake with the controller's
-// counters, and again when it ends. Rs is driven low each time: a
+// A storm goes to the boot log once a wake with the controller's counters,
+// and again when it ends. Rs is read, then driven low each time: a
 // transceiver left in standby hears the car and cannot send, as here.
+// Noted with no frame heard too: only with one (until 2026-12-14) the
+// mornings it was for - deaf for minutes, the car running - left no line,
+// and Rs was read after it had been driven.
 static uint32_t stormFramesAt = 0, stormEndBusOffs = 0, stormQuietFrom = 0;
 static bool stormNoted = false, stormEndNoted = false;
 
 static void onStorm(uint32_t now) {
+  if (rsParked) return;
   obd.stormMs = now ? now : 1;
-  obd_transceiver_standby(false);
-  if (stormNoted || framesRx == 0) return;
-  stormNoted = true;
-  stormFramesAt = framesRx;
+  const int rs = gpio_get_level((gpio_num_t)CAN_RS_GPIO);
   twai_status_info_t st = {};
   twai_get_status_info(&st);
+  obd_transceiver_standby(false);
+  if (stormNoted) return;
+  stormNoted = true;
+  stormFramesAt = framesRx;
   note("CAN: bus-off storm %lu s after the wake (%lu bus-offs) | tx err %lu, rx err %lu, "
        "bus errors %lu, arb lost %lu, rx missed %lu, frames heard %lu, Rs %d",
        (unsigned long)(now / 1000), (unsigned long)obd.busOffs,
        (unsigned long)st.tx_error_counter, (unsigned long)st.rx_error_counter,
        (unsigned long)st.bus_error_count, (unsigned long)st.arb_lost_count,
-       (unsigned long)st.rx_missed_count, (unsigned long)framesRx,
-       gpio_get_level((gpio_num_t)CAN_RS_GPIO));
+       (unsigned long)st.rx_missed_count, (unsigned long)framesRx, rs);
 }
 
 static void stormEndTask(uint32_t now) {

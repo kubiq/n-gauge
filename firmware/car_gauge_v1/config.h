@@ -216,8 +216,11 @@
 // screen says so for CAN_STORM_SHOWN_MS. Ended: no bus-off for
 // CAN_STORM_QUIET_MS. (A listen-only fallback, 2026-11-26..12-08, heard
 // nothing - this port carries replies only - and kept the gauge deaf longer.)
+// The window holds five at the probe pace (one per ~650 ms unanswered): at
+// 2 s only the first five, sent faster, fitted, so a storm of minutes was
+// seen once and shown for 5 s.
 #define CAN_STORM_BUSOFFS    5
-#define CAN_STORM_WINDOW_MS  2000
+#define CAN_STORM_WINDOW_MS  4000
 #define CAN_STORM_QUIET_MS   10000
 #define CAN_STORM_SHOWN_MS   5000
 // The oil DID (oil, and coolant as the dash shows it) once a second: both
@@ -318,6 +321,9 @@
 #define MOTION_WAKE_MG_DEFAULT   80
 #define MOTION_WAKE_SAMPLE_MS    60000
 #define MOTION_FRUITLESS_MAX     6
+// A sleep this long between two empty wakes (motion or CAN) starts both
+// counts again: only wakes in a row, close together, are a backoff's reason.
+#define FRUITLESS_FORGET_SEC     3600
 // After arming, INT2 flips to its idle level (~45 ms, seen on the bench) and
 // the sensor ignores its first 32 samples (250 ms at 128 Hz); sample the
 // level only after both, or ext0 fires the instant we sleep.
