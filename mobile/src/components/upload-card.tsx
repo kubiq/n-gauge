@@ -97,6 +97,8 @@ export function UploadCard() {
   const [form, setForm] = useState<Record<Field, string> | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  // The changes a save failed with: not sent again as they are.
+  const [failed, setFailed] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   // Whether the phone has the server's token (home.ts) - it is set here,
   // once, beside the gauge's: the gauge never gives it back.
@@ -156,6 +158,7 @@ export function UploadCard() {
       const body = changed.map((k) => `${k}=${encodeURIComponent(form[k].trim())}`).join('&');
       const said = await saveSettings(body);
       setMsg(said);
+      if (!said.startsWith('Saved')) setFailed(changeKey);
       if (said.startsWith('Saved')) {
         const u = await getUpload();
         setUp(u);
@@ -173,6 +176,7 @@ export function UploadCard() {
       }
     } catch (e) {
       setMsg(String(e));
+      setFailed(changeKey);
     } finally {
       setBusy(false);
       sync.sync();
@@ -180,11 +184,12 @@ export function UploadCard() {
   };
   // Re-run on every keystroke, so the timer holds this render's save().
   const changeKey = form ? JSON.stringify(changed.map((k) => [k, form[k]])) : '';
+  const waiting = changed.length > 0 && failed !== changeKey;
   useEffect(() => {
-    if (!changed.length || busy) return;
+    if (!waiting || busy) return;
     const timer = setTimeout(save, SAVE_AFTER_MS);
     return () => clearTimeout(timer);
-  }, [changeKey, busy]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [changeKey, waiting, busy]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (up === undefined) return null;
   if (up === null || !form) return null; // older firmware: no upload
@@ -286,7 +291,7 @@ export function UploadCard() {
       {/* Saved by themselves. The gauge's own words, in English like its
           other answers; "Saved, but ...": saved all the same - the note
           says what to look at. */}
-      {busy || changed.length ? (
+      {busy || waiting ? (
         <Note>{t('Saving…')}</Note>
       ) : msg ? (
         <Note tone={msg === 'Saved.' ? 'good' : 'bad'}>{msg}</Note>

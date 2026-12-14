@@ -17,7 +17,7 @@ import { shortWhen } from '@/lib/format';
 import { getLive, getSettings, type PodLive, type PodUpload, saveSettings, setClock, uploadFirmware, zeroGmeter } from '@/lib/pod';
 import { scanPodQr } from '@/lib/scan-qr';
 import { screenItems } from '@/lib/screens';
-import { checkValue, GROUP_TITLES, type PodSettings, type SettingDef, SETTINGS, saveForm } from '@/lib/settings-schema';
+import { checkValue, GROUP_TITLES, type PodSettings, type SettingDef, SETTINGS, saveForm, typedNumber } from '@/lib/settings-schema';
 import { loadGaugeFw, loadGaugeSnapshot, saveGaugeFw, saveGaugeSettings } from '@/lib/store';
 import { setMph } from '@/lib/units';
 import { S, themed, useColors } from '@/theme';
@@ -129,7 +129,7 @@ export default function GaugeSettingsScreen() {
   for (const d of SETTINGS) {
     if (!(d.json in edit)) continue;
     const e = edit[d.json];
-    const v = typeof e === 'boolean' ? e : Number(e.replace(',', '.'));
+    const v = typeof e === 'boolean' ? e : typedNumber(e);
     if (typeof v === 'number') {
       const p = checkValue(d, v);
       if (p) {
@@ -147,6 +147,10 @@ export default function GaugeSettingsScreen() {
   // The gauge's answer to the last save, a quiet line under the settings:
   // "Saved.", or what went wrong.
   const [saved, setSaved] = useState<string | null>(null);
+  // The changes a save failed with: not sent again as they are. Tried every
+  // 2 s for good, the screen said "Saving…" over the reason - and with the
+  // gauge's WiFi gone, each try went out over mobile data.
+  const [failed, setFailed] = useState<string | null>(null);
 
   // The pod serves one request at a time, and a download holds it for up to
   // two minutes: a running sync is stopped first, and picked up again after.
@@ -177,7 +181,7 @@ export default function GaugeSettingsScreen() {
         const left = { ...e };
         for (const k of Object.keys(sent)) {
           const v = left[k];
-          const now = typeof v === 'boolean' ? v : Number(String(v).replace(',', '.'));
+          const now = typeof v === 'boolean' ? v : typedNumber(String(v));
           if (now === sent[k]) delete left[k];
         }
         return left;
@@ -185,6 +189,7 @@ export default function GaugeSettingsScreen() {
       if (sentViews) setViews((v) => (v === sentViews ? null : v));
     } catch (e) {
       setSaved(String((e as Error).message));
+      setFailed(changeKey);
     } finally {
       setBusy(null);
       if (wasSyncing) sync.sync();
@@ -193,11 +198,12 @@ export default function GaugeSettingsScreen() {
   // Re-run on every change (changeKey), so the timer holds this render's
   // save() - the changes as they are now.
   const changeKey = JSON.stringify([changes, viewsChanged ? views : null]);
+  const waiting = nChanged > 0 && connected && failed !== changeKey;
   useEffect(() => {
-    if (!nChanged || busy) return;
+    if (!waiting || busy) return;
     const timer = setTimeout(save, SAVE_AFTER_MS);
     return () => clearTimeout(timer);
-  }, [changeKey, nChanged, busy]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [changeKey, waiting, busy]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const firmware = async () => {
     const r = await File.pickFileAsync({ mimeTypes: ['application/octet-stream'] });
@@ -379,7 +385,7 @@ export default function GaugeSettingsScreen() {
         <>
           {problems.length ? <Note tone="bad">{problems.join('\n')}</Note> : null}
           {/* Saved by themselves; the gauge's answer, or that it is going. */}
-          {busy === 'save' || nChanged ? (
+          {busy === 'save' || waiting ? (
             <Note>{t('Saving…')}</Note>
           ) : saved ? (
             <Note tone={saved.startsWith('Saved') ? 'good' : 'bad'}>{saved}</Note>

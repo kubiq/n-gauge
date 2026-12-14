@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { checkValue, SETTINGS, saveForm } from './settings-schema.ts';
+import { checkValue, SETTINGS, saveForm, typedNumber } from './settings-schema.ts';
 
 const byJson = (j: string) => SETTINGS.find((d) => d.json === j)!;
 
@@ -22,6 +22,16 @@ test('fields not in the table are not sent', () => {
 test('form keys and json names are unique', () => {
   assert.equal(new Set(SETTINGS.map((d) => d.key)).size, SETTINGS.length);
   assert.equal(new Set(SETTINGS.map((d) => d.json)).size, SETTINGS.length);
+});
+
+test('a cleared field is not a number, so not saved as 0', () => {
+  assert.ok(Number.isNaN(typedNumber('')));
+  assert.ok(Number.isNaN(typedNumber('  ')));
+  assert.ok(Number.isNaN(typedNumber('1e2')));
+  assert.ok(Number.isNaN(typedNumber('0x10')));
+  assert.equal(typedNumber('0'), 0);
+  assert.equal(typedNumber(' 2,4 '), 2.4);
+  assert.equal(checkValue(byJson('motionWakeMg'), typedNumber('')), 'not a number');
 });
 
 test('range check matches the firmware clamps', () => {

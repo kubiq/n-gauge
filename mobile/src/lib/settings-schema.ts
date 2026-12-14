@@ -113,6 +113,16 @@ export function saveForm(changes: Record<string, number | boolean>): string {
   return parts.join('&');
 }
 
+/**
+ * A typed number, NaN while it is not one. Number() alone reads a cleared
+ * field as 0 - a valid "Wake on motion", saved as off 2 s into retyping it -
+ * and takes "1e2" and "0x10".
+ */
+export function typedNumber(text: string): number {
+  const s = text.trim().replace(',', '.');
+  return /^-?\d+(\.\d+)?$/.test(s) ? Number(s) : NaN;
+}
+
 /** Why a typed value would be rejected or clamped by the pod, or null if fine. */
 export function checkValue(d: SettingDef, v: number): string | null {
   if (!Number.isFinite(v)) return t('not a number');
