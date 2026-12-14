@@ -208,6 +208,11 @@ class Handler(BaseHTTPRequestHandler):
     decryptor = None               # a Decryptor with LOG_KEY set
     fw_open = staticmethod(github)
     bury_lock = threading.Lock()
+    landing = threading.Lock()     # a side file becoming the log
+    # A sender that goes silent - a hotspot gone with no FIN - is cut off like
+    # one that hung up, and what came is kept. Without it the read waited for
+    # good: the bytes stayed in the side file, and the thread with them.
+    timeout = 60
 
     def _reply(self, code: int, text: str = "") -> None:
         body = text.encode()
@@ -387,7 +392,10 @@ class Handler(BaseHTTPRequestHandler):
         # plan asks from there. Thrown away (until 2026-12-10), a 48 MB GPX
         # never fitted one session of the phone's signal, and was sent from
         # byte 0 nine times.
-        part = path + ".part"
+        # Its own side file: the phone and the gauge can send one log at the
+        # same time, and one shared ".part", truncated by the second, left a
+        # whole-sized file with a hole of zeros that no plan repaired.
+        part = f"{path}.{threading.get_ident()}.part"
         cut = None
         try:
             with open(part, "wb") as out:
@@ -398,7 +406,9 @@ class Handler(BaseHTTPRequestHandler):
                 left = n
                 while left:
                     try:
-                        chunk = self.rfile.read(min(CHUNK, left))
+                        # read1: what has come. read() waits for the whole
+                        # chunk, and timing out drops the part it had.
+                        chunk = self.rfile.read1(min(CHUNK, left))
                     except OSError as e:
                         chunk, cut = b"", e
                     if not chunk:
@@ -408,10 +418,14 @@ class Handler(BaseHTTPRequestHandler):
                     left -= len(chunk)
                 out.flush()
                 os.fsync(out.fileno())
-            if cut and n - left == 0:
-                os.remove(part)
-            else:
-                os.replace(part, path)
+            with self.landing:
+                now = os.path.getsize(path) if os.path.exists(path) else 0
+                # Grown by the other sender meanwhile: the longer one stays.
+                outrun = now != have and now >= offset + n - left
+                if (cut and n - left == 0) or outrun:
+                    os.remove(part)
+                else:
+                    os.replace(part, path)
         except OSError as e:
             if os.path.exists(part):
                 os.remove(part)
@@ -431,6 +445,9 @@ class Handler(BaseHTTPRequestHandler):
 def serve(root: str, port: int, bind: str, token: str, fw_repo: str = "",
           log_key: bytes | None = None) -> ThreadingHTTPServer:
     os.makedirs(root, exist_ok=True)
+    for entry in os.scandir(root):         # side files of a run that was killed
+        if entry.is_file() and entry.name.endswith(".part"):
+            os.remove(entry.path)
     Handler.root, Handler.token, Handler.fw_repo = root, token, fw_repo
     Handler.decryptor = Decryptor(root, log_key) if log_key else None
     return ThreadingHTTPServer((bind, port), Handler)

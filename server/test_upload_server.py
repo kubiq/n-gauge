@@ -165,6 +165,35 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.held("d.csv"), b"abc")
         self.assertFalse(os.path.exists(os.path.join(self.dir.name, "d.csv.part")))
 
+    def start_put(self, path, sent, length):
+        s = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+        s.sendall(f"PUT {path} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer tok\r\n"
+                  f"Content-Length: {length}\r\n\r\n".encode() + sent)
+        return s
+
+    def side_files(self):
+        return [n for n in os.listdir(self.dir.name) if n.endswith(".part")]
+
+    def test_two_senders_of_one_log_leave_no_hole(self):
+        self.req("PUT", "/f/d.csv?offset=0", b"abc")
+        slow = self.start_put("/f/d.csv?offset=3", b"de", 6)
+        time.sleep(0.1)
+        self.assertEqual(self.req("PUT", "/f/d.csv?offset=3", b"defghi"), (200, "9\n"))
+        slow.sendall(b"f")
+        slow.close()
+        time.sleep(0.2)
+        self.assertEqual(self.held("d.csv"), b"abcdefghi")
+        self.assertEqual(self.side_files(), [])
+
+    def test_a_sender_gone_silent_is_cut_off_and_kept(self):
+        self.addCleanup(setattr, us.Handler, "timeout", us.Handler.timeout)
+        us.Handler.timeout = 0.3
+        self.req("PUT", "/f/d.csv?offset=0", b"abc")
+        silent = self.start_put("/f/d.csv?offset=3", b"de", 10)
+        self.wait_held("d.csv", 5)
+        silent.close()
+        self.assertEqual(self.side_files(), [])
+
     def test_wrong_offset_says_what_is_held(self):
         self.req("PUT", "/f/d.csv?offset=0", b"abc")
         self.assertEqual(self.req("PUT", "/f/d.csv?offset=1", b"x"), (409, "3\n"))
