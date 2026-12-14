@@ -52,7 +52,10 @@
 // (2026-12-06) failed 9 sessions in a row from byte 0, and the firmware
 // check after it never ran.
 #define UP_PIECE          (4UL * 1024 * 1024)
-#define UP_PLAN_MAX    (48 * 1024)
+// Every log on the card, ~46 bytes each: ~5000, under the server's MAX_PLAN.
+// At 48 KB (until 2026-12-14) the logs past ~1050 were left out without a
+// word and the upload still ended "done".
+#define UP_PLAN_MAX   (240 * 1024)
 #define UP_LIST_TRIES        5   // waits of SD_LOCK_WEB_MS for a busy card
 #define UP_TASK_STACK     8192
 
@@ -363,9 +366,10 @@ static bool isLog(const char *n) {
 // 2026-11-15): uploaded part-way, it showed on the server and the phone as
 // a whole drive, 2.3 km of a 2 h one, and a part that failed later stayed
 // that way. Closed at the next sleep, it goes whole with the next upload.
-static size_t listCard(char *plan, size_t cap, uint16_t *count) {
+static size_t listCard(char *plan, size_t cap, uint16_t *count, bool *full) {
   size_t n = 0;
   *count = 0;
+  *full = false;
   LogWalk card;
   {
     LoggerSdLock lock(SD_LOCK_WEB_MS);
@@ -389,11 +393,15 @@ static size_t listCard(char *plan, size_t cap, uint16_t *count) {
       if (const char *name = card.next()) {
         more = true;
         // logger_is_open: read under the lock, as it wants.
-        if (isLog(name) && !logger_is_open(name) && n + 120 < cap) {
-          const long size = card.size();
-          if (size < 0) { n = 0; break; }
-          n += snprintf(plan + n, cap - n, "%s %ld\n", name, size);
-          (*count)++;
+        if (isLog(name) && !logger_is_open(name)) {
+          if (n + 120 >= cap) {
+            *full = true;
+          } else {
+            const long size = card.size();
+            if (size < 0) { n = 0; break; }
+            n += snprintf(plan + n, cap - n, "%s %ld\n", name, size);
+            (*count)++;
+          }
         }
       } else if (card.failed()) {
         n = 0;
@@ -1001,6 +1009,7 @@ static void uploadTask(void *arg) {
   bool reached = false;                 // the server answered: worth asking for firmware
   size_t planLen = 0;
   uint16_t onCard = 0;
+  bool planFull = false;
   String todo;
   char fwNote[80] = "";
 
@@ -1025,7 +1034,7 @@ static void uploadTask(void *arg) {
   // (The clock is valid: upload_task() starts none without - the handshake
   // carries a timestamp the router checks.)
 
-  planLen = listCard(plan, UP_PLAN_MAX, &onCard);
+  planLen = listCard(plan, UP_PLAN_MAX, &onCard, &planFull);
   if (!planLen) { finish(r, t0, false, giveWay ? UP_STOPPED : "card not readable"); goto out; }
 
   // Always through the tunnel (decided 2026-11-07): the hotspot is the
@@ -1100,6 +1109,7 @@ static void uploadTask(void *arg) {
   // "name offset" per line: each file's missing part, several at once.
   // Out of time only with files still to go - the next upload sends them.
   sendAll(c, todo, t0, r);
+  if (r.ok && planFull) finish(r, t0, false, "too many logs on the card - some were not offered");
 
 firmware:
   // Then a new firmware, with the time the logs left (2026-11-11 - first
